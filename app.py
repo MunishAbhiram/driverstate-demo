@@ -127,6 +127,9 @@ def analyse():
                 nearest_distance > EMBEDDING_DISTANCE_THRESHOLD):
             return jsonify(error="Can't proceed with this image. Upload a clear photo showing a driver in a vehicle."), 422
         key = f"c{best}"
+        if key in _threshold_settings.get("disabled_classes", []):
+            reason = _threshold_settings.get("disabled_class_message", "The activity is not reliable enough to classify.")
+            return jsonify(error=f"Can't proceed with this image. {reason}"), 422
         return jsonify(prediction=CLASSES[key], class_id=key, confidence=confidence,
                        probabilities=[{"class_id": f"c{i}", "activity": CLASSES[f"c{i}"], "probability": float(probs[i])} for i in range(10)])
     except ValueError as e:
