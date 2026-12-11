@@ -1,0 +1,7 @@
+{
+  "confidence_threshold": 0.48503618329763415,
+  "margin_threshold": 0.02556363821029663,
+  "validation_valid_image_rejection_rate": 0.04906083543594053,
+  "calibration_split": "driver-independent validation using LiteRT inference",
+  "invalid_image_false_acceptance": "not measured: no labeled invalid images"
+}
