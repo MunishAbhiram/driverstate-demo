@@ -5,5 +5,9 @@
   "validation_valid_image_rejection_rate": 0.04934118306700308,
   "validation_accepted_accuracy": 0.6779710999705102,
   "calibration_split": "driver-independent validation; nearest neighbors from train split; LiteRT embeddings",
-  "invalid_image_false_acceptance": "not measured: no labeled invalid images"
+  "invalid_image_false_acceptance": "not measured: no labeled invalid images",
+  "disabled_classes": [
+    "c9"
+  ],
+  "disabled_class_message": "I can\u2019t reliably distinguish passenger conversation from safe driving in this image. Please upload a photo where the activity is clearer."
 }
