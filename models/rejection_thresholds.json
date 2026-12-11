@@ -1,7 +1,9 @@
 {
-  "confidence_threshold": 0.48503618329763415,
-  "margin_threshold": 0.02556363821029663,
-  "validation_valid_image_rejection_rate": 0.04906083543594053,
-  "calibration_split": "driver-independent validation using LiteRT inference",
+  "confidence_threshold": 0.4772780478000641,
+  "margin_threshold": 5.829334259033203e-05,
+  "embedding_distance_threshold": 0.09634576809406274,
+  "validation_valid_image_rejection_rate": 0.04934118306700308,
+  "validation_accepted_accuracy": 0.6779710999705102,
+  "calibration_split": "driver-independent validation; nearest neighbors from train split; LiteRT embeddings",
   "invalid_image_false_acceptance": "not measured: no labeled invalid images"
 }
