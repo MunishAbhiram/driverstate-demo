@@ -24,6 +24,10 @@ except FileNotFoundError:
 CONFIDENCE_THRESHOLD = float(os.getenv("DRIVERSTATE_CONFIDENCE_THRESHOLD", _threshold_settings.get("confidence_threshold", ".45")))
 MARGIN_THRESHOLD = float(os.getenv("DRIVERSTATE_MARGIN_THRESHOLD", _threshold_settings.get("margin_threshold", ".08")))
 EMBEDDING_DISTANCE_THRESHOLD = float(_threshold_settings.get("embedding_distance_threshold", 1.0))
+CLASS_CONFIDENCE_THRESHOLDS = {
+    int(key): float(value)
+    for key, value in _threshold_settings.get("class_confidence_thresholds", {}).items()
+}
 ImageFile.LOAD_TRUNCATED_IMAGES = False
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_BYTES
@@ -125,13 +129,17 @@ def analyse():
         for start in range(0, len(_reference_embeddings), 2048):
             similarities = _reference_embeddings[start:start + 2048] @ embedding
             nearest_distance = min(nearest_distance, float(1.0 - np.max(similarities)))
-        if (confidence < CONFIDENCE_THRESHOLD or margin < MARGIN_THRESHOLD or
-                nearest_distance > EMBEDDING_DISTANCE_THRESHOLD):
-            return jsonify(error="Can't proceed with this image. Upload a clear photo showing a driver in a vehicle."), 422
+        if nearest_distance > EMBEDDING_DISTANCE_THRESHOLD:
+            return jsonify(error="Can't proceed with this image. It doesn't closely match the supplied driver-photo dataset."), 422
+        if confidence < CONFIDENCE_THRESHOLD or margin < MARGIN_THRESHOLD:
+            return jsonify(error="I found a driver photo, but can't reliably identify the activity. Try a clearer image."), 422
         key = f"c{best}"
         if key in _threshold_settings.get("disabled_classes", []):
             reason = _threshold_settings.get("disabled_class_message", "The activity is not reliable enough to classify.")
             return jsonify(error=f"Can't proceed with this image. {reason}"), 422
+        class_threshold = CLASS_CONFIDENCE_THRESHOLDS.get(best, 0.0)
+        if confidence < class_threshold:
+            return jsonify(error="I found a driver photo, but this activity is too uncertain to label. Try a clearer image."), 422
         return jsonify(prediction=CLASSES[key], class_id=key, confidence=confidence,
                        probabilities=[{"class_id": f"c{i}", "activity": CLASSES[f"c{i}"], "probability": float(probs[i])} for i in range(10)])
     except ValueError as e:

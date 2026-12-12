@@ -4,7 +4,7 @@ DriverState is an academic 10-class image classification prototype for State Far
 
 ## Current status
 
-The first from-scratch CNN proved too weak for dependable predictions. The current app uses an ImageNet-pretrained MobileNetV2 model fine-tuned on the supplied driver photos, plus a nearest-reference screen derived from those same training images. It rejects the synthetic random-noise example tested. The passenger-conversation class is temporarily suppressed because validation precision was only 21%; the sample you sent still falls into that class internally, so the app abstains instead of repeating the wrong label. This remains a research prototype, not a safety system.
+The app uses an ImageNet-pretrained MobileNetV2 model and a nearest-reference screen built only from the supplied State Farm training photos. Held-out performance is limited, so this is a research prototype, not a reliable or certified safety system. It abstains on low-confidence predictions, with stricter per-class thresholds for activities that were harder to distinguish on validation. Some genuine driver photos will therefore be rejected; unrelated-photo false acceptance has not been measured because no invalid-image dataset was provided.
 
 ## Dataset
 
@@ -28,7 +28,7 @@ Run notebook cells in order. It audits images, reports class and driver counts, 
 
 #### Original from-scratch CNN baseline (2026-12-11)
 
-**Transfer-learning model (2026-12-12):** Official ImageNet MobileNetV2 weights were fine-tuned using the same driver-independent splits, 160×160 inputs, and no horizontal flips. The LiteRT model scored 61.8% held-out test accuracy and 61.6% macro F1. Test coverage after confidence, reference-distance, and passenger-class abstention was 81.5%, with 66.3% accuracy among accepted photos. These results show improvement over the baseline, but performance remains too low for safety use.
+**Transfer-learning model (2026-12-12):** The current ImageNet MobileNetV2 checkpoint was fine-tuned at 224×224 using the same driver-independent splits, with label-correct left/right mirroring. The exact LiteRT export scored 68.9% held-out test accuracy and 67.8% macro F1. Confidence gates accepted 74.0% of test images with 79.4% accuracy among accepted photos. Performance is still not reliable enough for safety use.
 
 The supplied archive contained 22,424 labeled training images, all readable with no missing files or duplicate image hashes, and 26 drivers. Class sizes ranged from 1,911 (`c8`) to 2,489 (`c0`). Driver-group splitting produced 13,879 train / 3,567 validation / 4,978 test images (61.9% / 15.9% / 22.2%); no driver appears in more than one split. Whole-driver grouping explains the deviation from the nominal proportions. The four-block CNN used 96×96 inputs, no pretrained weights, no horizontal flips, class weighting, early stopping, and learning-rate reduction. Early stopping selected the validation-loss checkpoint (epoch 7 of 11 completed).
 
@@ -49,11 +49,11 @@ On the held-out drivers, the full Keras model scored **49.5%** accuracy, macro p
 
 Frequent confusions include `c0 → c9` (350), `c4 → c9` (288), and `c7 → c1` (212). This is a meaningful baseline, not balanced performance: `c7` recall is especially poor and the left/right phone classes remain uneven. The figures in `outputs/` show learning curves, the confusion matrix, and examples. Do not describe this model as reliable for safety use.
 
-The current app serves a LiteRT/TFLite export of pretrained MobileNetV2. On the driver-held-out test split it scored **61.8%** accuracy and **61.6%** macro F1, up from **47.8%** and **46.8%** for the original scratch model. After the extra passenger-class abstention, valid-photo rejection was **21.1%** on validation and **18.5%** on test; accepted test photos were **66.3%** accurate. This trades coverage for fewer unsupported labels. Invalid-image false acceptance remains unmeasured.
+The current app serves a LiteRT/TFLite export of pretrained MobileNetV2. On the driver-held-out test split it scored **68.9%** accuracy and **67.8%** macro F1. The app uses class-specific confidence thresholds selected on validation; **74.0%** of valid test photos were accepted, and **79.4%** of accepted photos were classified correctly. Invalid-image false acceptance remains unmeasured.
 
 ### Input screening
 
-The notebook exports a 256-feature LiteRT representation and calibrates nearest-reference distance on the driver-independent validation split, using only supplied valid training photos. It stores normalized features in `models/driverstate_reference_embeddings.npy` and settings in `models/rejection_thresholds.json`. The reference/confidence screen alone rejects 4.9% of validation and 10.1% of test driver photos; the extra `c9` abstention raises total rejection to 21.1% and 18.5%. The sample you sent is still classified internally as `c9`, so it now receives “Can’t proceed with this image” instead of “Talking to passenger.” Validation precision for predicted `c9` was 21.0%, so all predictions of that class are currently rejected; genuine passenger-conversation cases are also rejected. Synthetic random noise is rejected by the reference-distance screen. No invalid-image dataset was used, so false acceptance of unrelated images remains unmeasured and cannot be claimed as zero.
+The app checks image similarity against valid training photos and applies confidence gates selected using the driver-independent validation split. For each activity, its minimum confidence was chosen to reach at least 75% validation precision with at least 25 validation predictions; the held-out test split was reserved for final reporting. On test, 74.0% of valid photos were accepted and 79.4% of accepted photos were classified correctly. A clear in-dataset photo can still be rejected or misclassified. Synthetic random noise was rejected in a local smoke check. No invalid-image dataset was used, so false acceptance of unrelated images remains unmeasured.
 
 ## Run the web app
 
