@@ -1,13 +1,21 @@
 {
-  "confidence_threshold": 0.4772780478000641,
-  "margin_threshold": 5.829334259033203e-05,
-  "embedding_distance_threshold": 0.09634576809406274,
-  "validation_valid_image_rejection_rate": 0.04934118306700308,
-  "validation_accepted_accuracy": 0.6779710999705102,
-  "calibration_split": "driver-independent validation; nearest neighbors from train split; LiteRT embeddings",
-  "invalid_image_false_acceptance": "not measured: no labeled invalid images",
+  "confidence_threshold": 0.28190441727638244,
+  "margin_threshold": 8.541345596313477e-05,
+  "embedding_distance_threshold": 0.22727614521980286,
+  "calibration_split": "driver-independent validation; nearest neighbors from train split; MobileNetV2 LiteRT embeddings; c9 abstention applied after threshold calibration",
   "disabled_classes": [
     "c9"
   ],
-  "disabled_class_message": "I can\u2019t reliably distinguish passenger conversation from safe driving in this image. Please upload a photo where the activity is clearer."
+  "disabled_class_message": "I can\u2019t reliably distinguish passenger conversation from safe driving in this image. Please upload a photo where the activity is clearer.",
+  "invalid_image_false_acceptance": "not measured: no labeled invalid images",
+  "heldout_test_accuracy": 0.6183206106870229,
+  "heldout_test_macro_f1": 0.6163655263611417,
+  "validation_prediction_precision_c9": 0.2098138747884941,
+  "test_prediction_precision_c9": 0.5246636771300448,
+  "validation_valid_image_rejection_rate_before_c9_abstention": 0.04934118306700308,
+  "validation_c9_abstention_rate": 0.16176058312307262,
+  "validation_total_valid_image_rejection_rate": 0.2111017661900757,
+  "validation_accepted_accuracy_after_abstention": 0.662046908315565,
+  "heldout_test_total_valid_image_rejection_rate": 0.1852149457613499,
+  "heldout_test_accepted_accuracy_after_abstention": 0.6634615384615384
 }
