@@ -1,9 +1,9 @@
 {
-  "confidence_threshold": 0.30702450513839724,
-  "margin_threshold": 0.016478750705718994,
-  "embedding_distance_threshold": 0.2894971966743469,
+  "confidence_threshold": 0.2692594337463379,
+  "margin_threshold": 0.0369524621963501,
+  "embedding_distance_threshold": 0.28731740236282355,
   "class_confidence_thresholds": {
-    "0": 0.78,
+    "0": 0.8,
     "1": 0.25,
     "2": 0.25,
     "3": 0.25,
@@ -11,7 +11,7 @@
     "5": 0.25,
     "6": 0.25,
     "7": 0.8,
-    "8": 0.48,
+    "8": 0.44,
     "9": 0.82
   },
   "disabled_classes": [],
@@ -20,13 +20,15 @@
   "calibration_split": "driver-independent validation only; supplementary internet images used only in training",
   "external_training_examples": {
     "safe_driving": 3,
-    "operating_radio": 1
+    "operating_radio": 1,
+    "phone_left_hand": 1
   },
-  "validation_total_valid_image_rejection_rate": 0.2582,
-  "validation_accepted_accuracy_after_abstention": 0.8673,
-  "heldout_test_total_valid_image_rejection_rate": 0.24450000000000005,
-  "heldout_test_accepted_accuracy_after_abstention": 0.8152,
-  "heldout_test_accuracy": 0.7388509441542789,
-  "heldout_test_macro_f1": 0.7278062199845122,
-  "invalid_image_false_acceptance": "not measured: no labeled invalid-image dataset"
+  "validation_total_valid_image_rejection_rate": 0.2509111298009532,
+  "validation_accepted_accuracy_after_abstention": 0.8581586826347305,
+  "heldout_test_total_valid_image_rejection_rate": 0.2428686219365207,
+  "heldout_test_accepted_accuracy_after_abstention": 0.8163969222605466,
+  "heldout_test_accuracy": 0.7376456408196063,
+  "heldout_test_macro_f1": 0.7242807816768106,
+  "invalid_image_false_acceptance": "not measured: no labeled invalid-image dataset",
+  "phone_group_ratio": 1.5
 }
