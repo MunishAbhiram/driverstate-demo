@@ -3,7 +3,7 @@
   "margin_threshold": 0.016478750705718994,
   "embedding_distance_threshold": 0.2894971966743469,
   "class_confidence_thresholds": {
-    "0": 0.79,
+    "0": 0.78,
     "1": 0.25,
     "2": 0.25,
     "3": 0.25,
@@ -22,10 +22,10 @@
     "safe_driving": 3,
     "operating_radio": 1
   },
-  "validation_total_valid_image_rejection_rate": 0.2568,
-  "validation_accepted_accuracy_after_abstention": 0.86571,
-  "heldout_test_total_valid_image_rejection_rate": 0.2471,
-  "heldout_test_accepted_accuracy_after_abstention": 0.81564,
+  "validation_total_valid_image_rejection_rate": 0.2582,
+  "validation_accepted_accuracy_after_abstention": 0.8673,
+  "heldout_test_total_valid_image_rejection_rate": 0.24450000000000005,
+  "heldout_test_accepted_accuracy_after_abstention": 0.8152,
   "heldout_test_accuracy": 0.7388509441542789,
   "heldout_test_macro_f1": 0.7278062199845122,
   "invalid_image_false_acceptance": "not measured: no labeled invalid-image dataset"
