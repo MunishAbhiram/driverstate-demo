@@ -7,16 +7,19 @@ from pathlib import Path
 
 import numpy as np
 from flask import Flask, jsonify, render_template, request
-from PIL import Image, ImageFile, UnidentifiedImageError
+from PIL import Image, ImageFile, ImageOps, UnidentifiedImageError
+from werkzeug.exceptions import RequestEntityTooLarge
 
 ROOT = Path(__file__).resolve().parent
 MODEL_PATH = Path(os.getenv("DRIVERSTATE_MODEL", ROOT / "models/driverstate_cnn.tflite"))
+ENSEMBLE_MODEL_PATH = Path(os.getenv("DRIVERSTATE_AUX_MODEL", ROOT / "models/driverstate_aux_160.tflite"))
 THRESHOLDS_PATH = Path(os.getenv("DRIVERSTATE_THRESHOLDS", ROOT / "models/rejection_thresholds.json"))
 REFERENCE_PATH = Path(os.getenv("DRIVERSTATE_REFERENCE_EMBEDDINGS", ROOT / "models/driverstate_reference_embeddings.npy"))
 IMG_SIZE = int(os.getenv("DRIVERSTATE_IMAGE_SIZE", "96"))
 MAX_BYTES = 8 * 1024 * 1024
 MIN_SIDE = 96
 MIN_LAPLACIAN_VARIANCE = 12.0
+MAX_NORMALIZED_EDGE_ENERGY = 0.35
 try:
     _threshold_settings = json.loads(THRESHOLDS_PATH.read_text(encoding="utf-8"))
 except FileNotFoundError:
@@ -33,18 +36,26 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_BYTES
 CLASSES = json.loads((ROOT / "models/class_names.json").read_text(encoding="utf-8"))
 _model = None
+_ensemble_model = None
 _reference_embeddings = None
 _model_lock = threading.Lock()
 
 
 def load_models():
-    global _model, _reference_embeddings
+    global _model, _ensemble_model, _reference_embeddings
     if _model is None:
         if not MODEL_PATH.is_file():
             raise RuntimeError("The trained activity inference model is not installed yet.")
         from ai_edge_litert.interpreter import Interpreter
         _model = Interpreter(model_path=str(MODEL_PATH), num_threads=1)
         _model.allocate_tensors()
+    ensemble_weight = float(_threshold_settings.get("ensemble_weight_160", 0.0))
+    if ensemble_weight > 0 and _ensemble_model is None:
+        if not ENSEMBLE_MODEL_PATH.is_file():
+            raise RuntimeError("The second calibrated activity model is missing.")
+        from ai_edge_litert.interpreter import Interpreter
+        _ensemble_model = Interpreter(model_path=str(ENSEMBLE_MODEL_PATH), num_threads=1)
+        _ensemble_model.allocate_tensors()
     if _reference_embeddings is None:
         if not REFERENCE_PATH.is_file():
             raise RuntimeError("The image qualification reference bank is not installed yet.")
@@ -62,7 +73,7 @@ def decode_and_check(data):
         if im.format not in {"JPEG", "PNG", "WEBP"}:
             raise ValueError("Use a JPEG, PNG, or WebP image.")
         im.verify()
-        im = Image.open(io.BytesIO(data)).convert("RGB")
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         raise ValueError("This file is not a readable image. Try a JPEG or PNG.")
     if min(im.size) < MIN_SIDE:
@@ -73,6 +84,10 @@ def decode_and_check(data):
     lap = -4 * gray[1:-1, 1:-1] + gray[:-2, 1:-1] + gray[2:, 1:-1] + gray[1:-1, :-2] + gray[1:-1, 2:]
     if float(lap.var()) < MIN_LAPLACIAN_VARIANCE:
         raise ValueError("The image looks severely blurred. Upload a sharper image.")
+    contrast = max(float(gray.std()), 1e-6)
+    edge_energy = max(float(np.abs(np.diff(gray, axis=0)).mean()), float(np.abs(np.diff(gray, axis=1)).mean())) / contrast
+    if edge_energy > MAX_NORMALIZED_EDGE_ENERGY:
+        raise ValueError("Can't proceed with this image. It looks like noise or a heavily corrupted photo.")
     return im
 
 
@@ -113,6 +128,22 @@ def analyse():
             embedding_detail = next((d for d in outputs if d["index"] != probs_detail["index"]), None)
             probs = np.asarray(model.get_tensor(probs_detail["index"])).reshape(-1)
             embedding = None if embedding_detail is None else np.asarray(model.get_tensor(embedding_detail["index"])).reshape(-1)
+            ensemble_weight = float(_threshold_settings.get("ensemble_weight_160", 0.0))
+            if ensemble_weight > 0:
+                aux_input = _ensemble_model.get_input_details()[0]
+                aux_output = next((d for d in _ensemble_model.get_output_details() if d["shape"][-1] == len(CLASSES)), None)
+                if aux_output is None:
+                    raise RuntimeError("The second activity model has an invalid output shape.")
+                aux_size = int(aux_input["shape"][1])
+                if aux_input["shape"][1] != aux_input["shape"][2]:
+                    raise RuntimeError("The second activity model must use square image inputs.")
+                aux_image = np.asarray(im.resize((aux_size, aux_size)), dtype=np.float32)
+                _ensemble_model.set_tensor(aux_input["index"], aux_image[None].astype(aux_input["dtype"]))
+                _ensemble_model.invoke()
+                aux_probs = np.asarray(_ensemble_model.get_tensor(aux_output["index"])).reshape(-1)
+                if aux_probs.size != len(CLASSES) or not np.isfinite(aux_probs).all():
+                    raise RuntimeError("The second activity model output is invalid.")
+                probs = (1.0 - ensemble_weight) * probs + ensemble_weight * aux_probs
         if probs.size != len(CLASSES) or not np.isfinite(probs).all():
             raise RuntimeError("Model output does not match the 10 expected classes.")
         order = np.argsort(probs)
@@ -144,6 +175,8 @@ def analyse():
                        probabilities=[{"class_id": f"c{i}", "activity": CLASSES[f"c{i}"], "probability": float(probs[i])} for i in range(10)])
     except ValueError as e:
         return jsonify(error=str(e)), 400
+    except RequestEntityTooLarge:
+        return jsonify(error="Image is too large (maximum 8 MB)."), 413
     except RuntimeError as e:
         return jsonify(error=str(e)), 503
     except Exception:
