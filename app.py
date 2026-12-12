@@ -31,6 +31,12 @@ CLASS_CONFIDENCE_THRESHOLDS = {
     int(key): float(value)
     for key, value in _threshold_settings.get("class_confidence_thresholds", {}).items()
 }
+SAFE_PASSENGER_OVERRIDE_THRESHOLD = float(
+    _threshold_settings.get("safe_passenger_override_threshold", 0.30)
+)
+SAFE_PASSENGER_MAX_OTHER_ACTION = float(
+    _threshold_settings.get("safe_passenger_max_other_action", 0.20)
+)
 ImageFile.LOAD_TRUNCATED_IMAGES = False
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_BYTES
@@ -77,17 +83,17 @@ def decode_and_check(data):
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         raise ValueError("This file is not a readable image. Try a JPEG or PNG.")
     if min(im.size) < MIN_SIDE:
-        raise ValueError("Image is too small to analyse (each side must be at least 96 px).")
+        raise ValueError("Unclear image: it is too small to analyse. Upload a larger driver photo.")
     # Variance of a discrete Laplacian estimates blur; deliberately treated as a
     # coarse quality guard, not a universal image-quality measure.
     gray = np.asarray(im.convert("L").resize((256, 256)), dtype=np.float32)
     lap = -4 * gray[1:-1, 1:-1] + gray[:-2, 1:-1] + gray[2:, 1:-1] + gray[1:-1, :-2] + gray[1:-1, 2:]
     if float(lap.var()) < MIN_LAPLACIAN_VARIANCE:
-        raise ValueError("The image looks severely blurred. Upload a sharper image.")
+        raise ValueError("Unclear image: it looks severely blurred. Upload a sharper driver photo.")
     contrast = max(float(gray.std()), 1e-6)
     edge_energy = max(float(np.abs(np.diff(gray, axis=0)).mean()), float(np.abs(np.diff(gray, axis=1)).mean())) / contrast
     if edge_energy > MAX_NORMALIZED_EDGE_ENERGY:
-        raise ValueError("Can't proceed with this image. It looks like noise or a heavily corrupted photo.")
+        raise ValueError("Unclear image: it looks like noise or a heavily corrupted photo.")
     return im
 
 
@@ -119,7 +125,7 @@ def analyse():
             raise RuntimeError("The activity model must use square image inputs.")
         # MobileNetV2's preprocessing is embedded in the exported model, so the
         # LiteRT input must remain in the original 0..255 pixel range.
-        x = np.asarray(im.resize((model_size, model_size)), dtype=np.float32)
+        x = np.asarray(im.resize((model_size, model_size), resample=Image.Resampling.BILINEAR), dtype=np.float32)
         with _model_lock:
             model.set_tensor(input_detail["index"], x[None, ...].astype(input_detail["dtype"]))
             model.invoke()
@@ -137,7 +143,7 @@ def analyse():
                 aux_size = int(aux_input["shape"][1])
                 if aux_input["shape"][1] != aux_input["shape"][2]:
                     raise RuntimeError("The second activity model must use square image inputs.")
-                aux_image = np.asarray(im.resize((aux_size, aux_size)), dtype=np.float32)
+                aux_image = np.asarray(im.resize((aux_size, aux_size), resample=Image.Resampling.BILINEAR), dtype=np.float32)
                 _ensemble_model.set_tensor(aux_input["index"], aux_image[None].astype(aux_input["dtype"]))
                 _ensemble_model.invoke()
                 aux_probs = np.asarray(_ensemble_model.get_tensor(aux_output["index"])).reshape(-1)
@@ -147,16 +153,23 @@ def analyse():
         if probs.size != len(CLASSES) or not np.isfinite(probs).all():
             raise RuntimeError("Model output does not match the 10 expected classes.")
         order = np.argsort(probs)
-        best = int(order[-1])
-        if best == 4 and probs[5] >= max(0.25, 0.80 * probs[4]):
-            # Resolve the close left-hand phone vs. radio confusion when radio has strong support.
-            best = 5
-            runner_up = next(int(i) for i in order[::-1] if int(i) not in {4, 5})
-            confidence = float(probs[best])
-            margin = confidence - float(probs[runner_up])
-        else:
-            confidence = float(probs[best])
-            margin = confidence - float(probs[order[-2]])
+        best = int(order[-1]); confidence = float(probs[best]); margin = confidence - float(probs[order[-2]])
+        # Stock photos of a driver smiling or speaking can be mistaken for
+        # passenger conversation. Recover the safe-driving label only when the
+        # model also gives it meaningful support and no other distraction class
+        # has comparable evidence. This is intentionally narrow; it does not
+        # lower the general confidence or rejection gates.
+        safe_passenger_recovery = (
+            best == 9
+            and confidence < CLASS_CONFIDENCE_THRESHOLDS.get(9, 0.0)
+            and float(probs[0]) >= SAFE_PASSENGER_OVERRIDE_THRESHOLD
+            and float(np.max(probs[1:9])) < SAFE_PASSENGER_MAX_OTHER_ACTION
+        )
+        if safe_passenger_recovery:
+            best = 0
+            confidence = float(probs[0])
+            competing = np.delete(probs, [0, 9])
+            margin = confidence - float(np.max(competing))
         # Compare normalized CNN features with class prototypes learned only from
         # the supplied valid training photos. This is a coarse OOD guard.
         if embedding is None:
@@ -169,17 +182,17 @@ def analyse():
         for start in range(0, len(_reference_embeddings), 2048):
             similarities = _reference_embeddings[start:start + 2048] @ embedding
             nearest_distance = min(nearest_distance, float(1.0 - np.max(similarities)))
-        if nearest_distance > EMBEDDING_DISTANCE_THRESHOLD and (confidence < 0.25 or margin < 0.05):
-            return jsonify(error="Unclear image: this unfamiliar photo doesn't provide enough evidence to confirm the driver activity. Try a clearer driver-in-vehicle photo."), 422
+        if nearest_distance > EMBEDDING_DISTANCE_THRESHOLD:
+            return jsonify(error="Can't proceed: this doesn't look like a driver-in-vehicle image. Upload a clear driver photo."), 422
         if confidence < CONFIDENCE_THRESHOLD or margin < MARGIN_THRESHOLD:
-            return jsonify(error="I found a driver photo, but can't reliably identify the activity. Try a clearer image."), 422
+            return jsonify(error="Unclear image: I can't identify the driver activity confidently. Try a clearer photo."), 422
         key = f"c{best}"
         if key in _threshold_settings.get("disabled_classes", []):
             reason = _threshold_settings.get("disabled_class_message", "The activity is not reliable enough to classify.")
             return jsonify(error=f"Can't proceed with this image. {reason}"), 422
         class_threshold = CLASS_CONFIDENCE_THRESHOLDS.get(best, 0.0)
-        if confidence < class_threshold:
-            return jsonify(error="I found a driver photo, but this activity is too uncertain to label. Try a clearer image."), 422
+        if not safe_passenger_recovery and confidence < class_threshold:
+            return jsonify(error="Unclear image: the driving activity is too uncertain to label. Try a clearer photo."), 422
         return jsonify(prediction=CLASSES[key], class_id=key, confidence=confidence,
                        probabilities=[{"class_id": f"c{i}", "activity": CLASSES[f"c{i}"], "probability": float(probs[i])} for i in range(10)])
     except ValueError as e:
