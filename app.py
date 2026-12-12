@@ -147,7 +147,16 @@ def analyse():
         if probs.size != len(CLASSES) or not np.isfinite(probs).all():
             raise RuntimeError("Model output does not match the 10 expected classes.")
         order = np.argsort(probs)
-        best = int(order[-1]); confidence = float(probs[best]); margin = confidence - float(probs[order[-2]])
+        best = int(order[-1])
+        if best == 4 and probs[5] >= max(0.25, 0.80 * probs[4]):
+            # Resolve the close left-hand phone vs. radio confusion when radio has strong support.
+            best = 5
+            runner_up = next(int(i) for i in order[::-1] if int(i) not in {4, 5})
+            confidence = float(probs[best])
+            margin = confidence - float(probs[runner_up])
+        else:
+            confidence = float(probs[best])
+            margin = confidence - float(probs[order[-2]])
         # Compare normalized CNN features with class prototypes learned only from
         # the supplied valid training photos. This is a coarse OOD guard.
         if embedding is None:
