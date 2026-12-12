@@ -28,7 +28,7 @@ Run notebook cells in order. It audits images, reports class and driver counts, 
 
 #### Original from-scratch CNN baseline (2026-12-11)
 
-**Fine-tuned ensemble (2026-12-12):** A validation-selected 15%/85% probability blend of the 160px and 224px LiteRT models scored 70.8% held-out test accuracy and 69.9% macro F1. With abstention gates, it accepted 66.9% of held-out test images, with 83.8% accuracy among accepted images. Performance is still not reliable enough for safety use.
+**Fine-tuned ensemble (2026-12-12):** A validation-selected 15%/85% probability blend of the 160px and 224px LiteRT models scored 70.8% held-out test accuracy and 69.9% macro F1. With conservative abstention gates, it accepted 47.6% of held-out test images, with 90.8% accuracy among accepted images. Performance is still not reliable enough for safety use.
 
 The supplied archive contained 22,424 labeled training images, all readable with no missing files or duplicate image hashes, and 26 drivers. Class sizes ranged from 1,911 (`c8`) to 2,489 (`c0`). Driver-group splitting produced 13,879 train / 3,567 validation / 4,978 test images (61.9% / 15.9% / 22.2%); no driver appears in more than one split. Whole-driver grouping explains the deviation from the nominal proportions. The four-block CNN used 96×96 inputs, no pretrained weights, no horizontal flips, class weighting, early stopping, and learning-rate reduction. Early stopping selected the validation-loss checkpoint (epoch 7 of 11 completed).
 
@@ -49,11 +49,11 @@ On the held-out drivers, the full Keras model scored **49.5%** accuracy, macro p
 
 Frequent confusions include `c0 → c9` (350), `c4 → c9` (288), and `c7 → c1` (212). This is a meaningful baseline, not balanced performance: `c7` recall is especially poor and the left/right phone classes remain uneven. The figures in `outputs/` show learning curves, the confusion matrix, and examples. Do not describe this model as reliable for safety use.
 
-The app blends the 160px and 224px LiteRT/TFLite exports. On the driver-held-out test split, the blend scored **70.8%** accuracy and **69.9%** macro F1. Validation-calibrated screening accepted **66.9%** of test photos; **83.8%** of accepted photos were classified correctly. Invalid-image false acceptance remains unmeasured.
+The app blends the 160px and 224px LiteRT/TFLite exports. On the driver-held-out test split, the blend scored **70.8%** accuracy and **69.9%** macro F1. Conservative validation-calibrated screening accepted **47.6%** of test photos; **90.8%** of accepted photos were classified correctly. Invalid-image false acceptance remains unmeasured.
 
 ### Input screening
 
-The app checks image similarity against valid training photos, confidence, top-two margin, blur, and unusually noisy texture. Confidence gates were selected using the driver-independent validation split; the held-out test split was reserved for final reporting. On test, 66.9% of valid photos were accepted and 83.8% of accepted photos were classified correctly. A clear in-dataset photo can still be rejected or misclassified. Corrupt files, unsupported formats, extreme size, blur, and synthetic random noise are rejected in local endpoint checks. No invalid-image dataset was used, so false acceptance of unrelated images remains unmeasured.
+The app checks image similarity against valid training photos, confidence, top-two margin, blur, and unusually noisy texture. Per-class confidence gates were tightened to 90% validation precision when at least 25 validation examples supported the threshold; the held-out test split was reserved for final reporting. On test, 47.6% of valid photos were accepted and 90.8% of accepted photos were classified correctly. A clear in-dataset photo can still be rejected or misclassified. Corrupt files, unsupported formats, extreme size, blur, and synthetic random noise are rejected in local endpoint checks. No invalid-image dataset was used, so false acceptance of unrelated images remains unmeasured.
 
 ## Run the web app
 
