@@ -98,7 +98,9 @@ def analyse():
         model_size = int(input_shape[1])
         if input_shape[1] != input_shape[2]:
             raise RuntimeError("The activity model must use square image inputs.")
-        x = np.asarray(im.resize((model_size, model_size)), dtype=np.float32) / 255.0
+        # MobileNetV2's preprocessing is embedded in the exported model, so the
+        # LiteRT input must remain in the original 0..255 pixel range.
+        x = np.asarray(im.resize((model_size, model_size)), dtype=np.float32)
         with _model_lock:
             model.set_tensor(input_detail["index"], x[None, ...].astype(input_detail["dtype"]))
             model.invoke()
