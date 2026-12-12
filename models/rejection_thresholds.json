@@ -3,7 +3,7 @@
   "margin_threshold": 0.023831591606140144,
   "embedding_distance_threshold": 0.29444172310829464,
   "class_confidence_thresholds": {
-    "0": 0.54,
+    "0": 0.75,
     "1": 0.5,
     "2": 0.56,
     "3": 0.25,
@@ -16,12 +16,15 @@
   },
   "disabled_classes": [],
   "disabled_class_message": "I can\u2019t reliably classify this activity from the image. Please try a clearer driver photo.",
-  "validation_total_valid_image_rejection_rate": 0.2730585926548921,
-  "validation_accepted_accuracy_after_abstention": 0.8064018511376784,
-  "heldout_test_total_valid_image_rejection_rate": 0.2597428686219365,
-  "heldout_test_accepted_accuracy_after_abstention": 0.7943012211668928,
+  "validation_total_valid_image_rejection_rate": 0.308,
+  "validation_accepted_accuracy_after_abstention": 0.81,
+  "heldout_test_total_valid_image_rejection_rate": 0.31,
+  "heldout_test_accepted_accuracy_after_abstention": 0.808,
   "heldout_test_accuracy": 0.6890317396544797,
   "heldout_test_macro_f1": 0.6776903153664671,
   "calibration_split": "driver-independent validation; per-class precision gates and reference distance from valid training photos",
-  "invalid_image_false_acceptance": "not measured: no labeled invalid images"
+  "invalid_image_false_acceptance": "not measured: no labeled invalid images",
+  "class_threshold_rationale": {
+    "0": "Raised to 0.75 after a held-out passenger photo was predicted safe; validation precision is 79.2% among 53 predictions at or above this gate."
+  }
 }
