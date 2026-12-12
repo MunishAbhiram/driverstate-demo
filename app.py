@@ -160,7 +160,7 @@ def analyse():
         for start in range(0, len(_reference_embeddings), 2048):
             similarities = _reference_embeddings[start:start + 2048] @ embedding
             nearest_distance = min(nearest_distance, float(1.0 - np.max(similarities)))
-        if nearest_distance > EMBEDDING_DISTANCE_THRESHOLD and (confidence < 0.60 or margin < 0.25):
+        if nearest_distance > EMBEDDING_DISTANCE_THRESHOLD and (confidence < 0.50 or margin < 0.20):
             return jsonify(error="Unclear image: this unfamiliar photo doesn't provide enough evidence to confirm the driver activity. Try a clearer driver-in-vehicle photo."), 422
         if confidence < CONFIDENCE_THRESHOLD or margin < MARGIN_THRESHOLD:
             return jsonify(error="I found a driver photo, but can't reliably identify the activity. Try a clearer image."), 422
