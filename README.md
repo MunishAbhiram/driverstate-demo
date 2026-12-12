@@ -49,11 +49,11 @@ On the held-out drivers, the full Keras model scored **49.5%** accuracy, macro p
 
 Frequent confusions include `c0 → c9` (350), `c4 → c9` (288), and `c7 → c1` (212). This is a meaningful baseline, not balanced performance: `c7` recall is especially poor and the left/right phone classes remain uneven. The figures in `outputs/` show learning curves, the confusion matrix, and examples. Do not describe this model as reliable for safety use.
 
-The current app serves a LiteRT/TFLite export of pretrained MobileNetV2. On the driver-held-out test split it scored **68.9%** accuracy and **67.8%** macro F1. The app uses class-specific confidence thresholds selected on validation; **74.0%** of valid test photos were accepted, and **79.4%** of accepted photos were classified correctly. Invalid-image false acceptance remains unmeasured.
+The current app serves a LiteRT/TFLite export of pretrained MobileNetV2. On the driver-held-out test split it scored **68.9%** accuracy and **67.8%** macro F1. The app uses class-specific confidence thresholds selected on validation; **69.0%** of valid test photos were accepted, and **80.8%** of accepted photos were classified correctly. Invalid-image false acceptance remains unmeasured.
 
 ### Input screening
 
-The app checks image similarity against valid training photos and applies confidence gates selected using the driver-independent validation split. For each activity, its minimum confidence was chosen to reach at least 75% validation precision with at least 25 validation predictions; the held-out test split was reserved for final reporting. On test, 74.0% of valid photos were accepted and 79.4% of accepted photos were classified correctly. A clear in-dataset photo can still be rejected or misclassified. Synthetic random noise was rejected in a local smoke check. No invalid-image dataset was used, so false acceptance of unrelated images remains unmeasured.
+The app checks image similarity against valid training photos and applies confidence gates selected using the driver-independent validation split. For each activity, its minimum confidence was chosen to reach at least 75% validation precision with at least 25 validation predictions; the held-out test split was reserved for final reporting. On test, 69.0% of valid photos were accepted and 80.8% of accepted photos were classified correctly. A clear in-dataset photo can still be rejected or misclassified. Synthetic random noise was rejected in a local smoke check. No invalid-image dataset was used, so false acceptance of unrelated images remains unmeasured.
 
 ## Run the web app
 
