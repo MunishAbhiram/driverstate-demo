@@ -27,6 +27,7 @@ except FileNotFoundError:
 CONFIDENCE_THRESHOLD = float(os.getenv("DRIVERSTATE_CONFIDENCE_THRESHOLD", _threshold_settings.get("confidence_threshold", ".45")))
 MARGIN_THRESHOLD = float(os.getenv("DRIVERSTATE_MARGIN_THRESHOLD", _threshold_settings.get("margin_threshold", ".08")))
 EMBEDDING_DISTANCE_THRESHOLD = float(_threshold_settings.get("embedding_distance_threshold", 1.0))
+PHONE_GROUP_RATIO = float(_threshold_settings.get("phone_group_ratio", 1.5))
 CLASS_CONFIDENCE_THRESHOLDS = {
     int(key): float(value)
     for key, value in _threshold_settings.get("class_confidence_thresholds", {}).items()
@@ -154,6 +155,17 @@ def analyse():
             raise RuntimeError("Model output does not match the 10 expected classes.")
         order = np.argsort(probs)
         best = int(order[-1]); confidence = float(probs[best]); margin = confidence - float(probs[order[-2]])
+        # The two phone classes encode which hand holds the phone. If the
+        # combined phone evidence clearly beats every other activity, choose
+        # the stronger hand class and measure its margin against non-phone
+        # activities. This avoids treating phone/drinking uncertainty as a
+        # confident drinking prediction while preserving the 10-class output.
+        phone_evidence = float(probs[2] + probs[4])
+        strongest_non_phone = float(np.max(np.delete(probs, [2, 4])))
+        if phone_evidence >= PHONE_GROUP_RATIO * strongest_non_phone:
+            best = 2 if probs[2] >= probs[4] else 4
+            confidence = float(probs[best])
+            margin = confidence - strongest_non_phone
         # Stock photos of a driver smiling or speaking can be mistaken for
         # passenger conversation. Recover the safe-driving label only when the
         # model also gives it meaningful support and no other distraction class
