@@ -1,0 +1,5 @@
+# Colab already has tensorflow, numpy, Pillow and matplotlib. Only the TFLite runtime is extra.
+# (Locally: pip install tensorflow>=2.16 and the lines below.)
+ai-edge-litert
+Pillow
+matplotlib
