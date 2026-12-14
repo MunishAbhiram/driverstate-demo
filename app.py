@@ -10,11 +10,32 @@ from flask import Flask, jsonify, render_template, request
 from PIL import Image, ImageFile, ImageOps, UnidentifiedImageError
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from gating import GateConfig, decide, message_for, nearest_distance
+from person_crop import CropConfig, crop_person, load_detector, to_model_input
+
 ROOT = Path(__file__).resolve().parent
-MODEL_PATH = Path(os.getenv("DRIVERSTATE_MODEL", ROOT / "models/driverstate_cnn.tflite"))
-ENSEMBLE_MODEL_PATH = Path(os.getenv("DRIVERSTATE_AUX_MODEL", ROOT / "models/driverstate_aux_160.tflite"))
-THRESHOLDS_PATH = Path(os.getenv("DRIVERSTATE_THRESHOLDS", ROOT / "models/rejection_thresholds.json"))
-REFERENCE_PATH = Path(os.getenv("DRIVERSTATE_REFERENCE_EMBEDDINGS", ROOT / "models/driverstate_reference_embeddings.npy"))
+
+# Two model bundles are supported.
+#   * models/effb0/  - EfficientNet-B0 + person crop + recalibrated gates, produced by
+#                      training/train.py. Used automatically when present.
+#   * models/*.tflite - the original MobileNetV2 ensemble. Used when no bundle exists,
+#                      or when DRIVERSTATE_MODEL is set explicitly.
+BUNDLE_DIR = Path(os.getenv("DRIVERSTATE_BUNDLE", ROOT / "models/effb0"))
+USING_BUNDLE = (
+    "DRIVERSTATE_MODEL" not in os.environ
+    and (BUNDLE_DIR / "driverstate_effb0.tflite").is_file()
+    and (BUNDLE_DIR / "rejection_thresholds.json").is_file()
+)
+if USING_BUNDLE:
+    MODEL_PATH = BUNDLE_DIR / "driverstate_effb0.tflite"
+    ENSEMBLE_MODEL_PATH = None
+    THRESHOLDS_PATH = BUNDLE_DIR / "rejection_thresholds.json"
+    REFERENCE_PATH = BUNDLE_DIR / "reference_embeddings.npy"
+else:
+    MODEL_PATH = Path(os.getenv("DRIVERSTATE_MODEL", ROOT / "models/driverstate_cnn.tflite"))
+    ENSEMBLE_MODEL_PATH = Path(os.getenv("DRIVERSTATE_AUX_MODEL", ROOT / "models/driverstate_aux_160.tflite"))
+    THRESHOLDS_PATH = Path(os.getenv("DRIVERSTATE_THRESHOLDS", ROOT / "models/rejection_thresholds.json"))
+    REFERENCE_PATH = Path(os.getenv("DRIVERSTATE_REFERENCE_EMBEDDINGS", ROOT / "models/driverstate_reference_embeddings.npy"))
 IMG_SIZE = int(os.getenv("DRIVERSTATE_IMAGE_SIZE", "96"))
 MAX_BYTES = 8 * 1024 * 1024
 MIN_SIDE = 96
@@ -24,20 +45,12 @@ try:
     _threshold_settings = json.loads(THRESHOLDS_PATH.read_text(encoding="utf-8"))
 except FileNotFoundError:
     _threshold_settings = {}
-CONFIDENCE_THRESHOLD = float(os.getenv("DRIVERSTATE_CONFIDENCE_THRESHOLD", _threshold_settings.get("confidence_threshold", ".45")))
-MARGIN_THRESHOLD = float(os.getenv("DRIVERSTATE_MARGIN_THRESHOLD", _threshold_settings.get("margin_threshold", ".08")))
-EMBEDDING_DISTANCE_THRESHOLD = float(_threshold_settings.get("embedding_distance_threshold", 1.0))
-PHONE_GROUP_RATIO = float(_threshold_settings.get("phone_group_ratio", 1.5))
-CLASS_CONFIDENCE_THRESHOLDS = {
-    int(key): float(value)
-    for key, value in _threshold_settings.get("class_confidence_thresholds", {}).items()
-}
-SAFE_PASSENGER_OVERRIDE_THRESHOLD = float(
-    _threshold_settings.get("safe_passenger_override_threshold", 0.30)
-)
-SAFE_PASSENGER_MAX_OTHER_ACTION = float(
-    _threshold_settings.get("safe_passenger_max_other_action", 0.20)
-)
+GATES = GateConfig.from_dict(_threshold_settings)
+if "DRIVERSTATE_CONFIDENCE_THRESHOLD" in os.environ:
+    GATES.confidence_threshold = float(os.environ["DRIVERSTATE_CONFIDENCE_THRESHOLD"])
+if "DRIVERSTATE_MARGIN_THRESHOLD" in os.environ:
+    GATES.margin_threshold = float(os.environ["DRIVERSTATE_MARGIN_THRESHOLD"])
+CROP = CropConfig.from_dict(_threshold_settings.get("person_crop"))
 ImageFile.LOAD_TRUNCATED_IMAGES = False
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_BYTES
@@ -45,11 +58,12 @@ CLASSES = json.loads((ROOT / "models/class_names.json").read_text(encoding="utf-
 _model = None
 _ensemble_model = None
 _reference_embeddings = None
+_detector = None
 _model_lock = threading.Lock()
 
 
 def load_models():
-    global _model, _ensemble_model, _reference_embeddings
+    global _model, _ensemble_model, _reference_embeddings, _detector
     if _model is None:
         if not MODEL_PATH.is_file():
             raise RuntimeError("The trained activity inference model is not installed yet.")
@@ -58,7 +72,7 @@ def load_models():
         _model.allocate_tensors()
     ensemble_weight = float(_threshold_settings.get("ensemble_weight_160", 0.0))
     if ensemble_weight > 0 and _ensemble_model is None:
-        if not ENSEMBLE_MODEL_PATH.is_file():
+        if ENSEMBLE_MODEL_PATH is None or not ENSEMBLE_MODEL_PATH.is_file():
             raise RuntimeError("The second calibrated activity model is missing.")
         from ai_edge_litert.interpreter import Interpreter
         _ensemble_model = Interpreter(model_path=str(ENSEMBLE_MODEL_PATH), num_threads=1)
@@ -67,6 +81,8 @@ def load_models():
         if not REFERENCE_PATH.is_file():
             raise RuntimeError("The image qualification reference bank is not installed yet.")
         _reference_embeddings = np.load(REFERENCE_PATH, mmap_mode="r").astype(np.float32)
+    if CROP.enabled and _detector is None:
+        _detector = load_detector(THRESHOLDS_PATH.parent, CROP)
     return _model
 
 
@@ -124,9 +140,15 @@ def analyse():
         model_size = int(input_shape[1])
         if input_shape[1] != input_shape[2]:
             raise RuntimeError("The activity model must use square image inputs.")
-        # MobileNetV2's preprocessing is embedded in the exported model, so the
-        # LiteRT input must remain in the original 0..255 pixel range.
-        x = np.asarray(im.resize((model_size, model_size), resample=Image.Resampling.BILINEAR), dtype=np.float32)
+        # The exported model embeds its own preprocessing, so the LiteRT input
+        # must remain in the original 0..255 pixel range.
+        crop = None
+        if CROP.enabled:
+            # Same crop as training: the largest confident person, or the full frame.
+            with _model_lock:
+                crop = crop_person(im, _detector, CROP)
+        model_im = crop.image if crop is not None else im
+        x = to_model_input(model_im, model_size)
         with _model_lock:
             model.set_tensor(input_detail["index"], x[None, ...].astype(input_detail["dtype"]))
             model.invoke()
@@ -144,7 +166,7 @@ def analyse():
                 aux_size = int(aux_input["shape"][1])
                 if aux_input["shape"][1] != aux_input["shape"][2]:
                     raise RuntimeError("The second activity model must use square image inputs.")
-                aux_image = np.asarray(im.resize((aux_size, aux_size), resample=Image.Resampling.BILINEAR), dtype=np.float32)
+                aux_image = to_model_input(model_im, aux_size)
                 _ensemble_model.set_tensor(aux_input["index"], aux_image[None].astype(aux_input["dtype"]))
                 _ensemble_model.invoke()
                 aux_probs = np.asarray(_ensemble_model.get_tensor(aux_output["index"])).reshape(-1)
@@ -153,60 +175,22 @@ def analyse():
                 probs = (1.0 - ensemble_weight) * probs + ensemble_weight * aux_probs
         if probs.size != len(CLASSES) or not np.isfinite(probs).all():
             raise RuntimeError("Model output does not match the 10 expected classes.")
-        order = np.argsort(probs)
-        best = int(order[-1]); confidence = float(probs[best]); margin = confidence - float(probs[order[-2]])
-        # The two phone classes encode which hand holds the phone. If the
-        # combined phone evidence clearly beats every other activity, choose
-        # the stronger hand class and measure its margin against non-phone
-        # activities. This avoids treating phone/drinking uncertainty as a
-        # confident drinking prediction while preserving the 10-class output.
-        phone_evidence = float(probs[2] + probs[4])
-        strongest_non_phone = float(np.max(np.delete(probs, [2, 4])))
-        if phone_evidence >= PHONE_GROUP_RATIO * strongest_non_phone:
-            best = 2 if probs[2] >= probs[4] else 4
-            confidence = float(probs[best])
-            margin = confidence - strongest_non_phone
-        # Stock photos of a driver smiling or speaking can be mistaken for
-        # passenger conversation. Recover the safe-driving label only when the
-        # model also gives it meaningful support and no other distraction class
-        # has comparable evidence. This is intentionally narrow; it does not
-        # lower the general confidence or rejection gates.
-        safe_passenger_recovery = (
-            best == 9
-            and confidence < CLASS_CONFIDENCE_THRESHOLDS.get(9, 0.0)
-            and float(probs[0]) >= SAFE_PASSENGER_OVERRIDE_THRESHOLD
-            and float(np.max(probs[1:9])) < SAFE_PASSENGER_MAX_OTHER_ACTION
-        )
-        if safe_passenger_recovery:
-            best = 0
-            confidence = float(probs[0])
-            competing = np.delete(probs, [0, 9])
-            margin = confidence - float(np.max(competing))
-        # Compare normalized CNN features with class prototypes learned only from
-        # the supplied valid training photos. This is a coarse OOD guard.
+        # Compare normalized features with reference embeddings from valid
+        # training photos. This is a coarse out-of-distribution guard.
         if embedding is None:
             raise RuntimeError("The image qualification model is missing its feature output.")
-        embedding = embedding.astype(np.float32)
-        embedding /= max(float(np.linalg.norm(embedding)), 1e-12)
         if _reference_embeddings.ndim != 2 or _reference_embeddings.shape[1] != embedding.size:
             raise RuntimeError("The image qualification reference bank is invalid.")
-        nearest_distance = 1.0
-        for start in range(0, len(_reference_embeddings), 2048):
-            similarities = _reference_embeddings[start:start + 2048] @ embedding
-            nearest_distance = min(nearest_distance, float(1.0 - np.max(similarities)))
-        if nearest_distance > EMBEDDING_DISTANCE_THRESHOLD:
-            return jsonify(error="Can't proceed: this doesn't look like a driver-in-vehicle image. Upload a clear driver photo."), 422
-        if confidence < CONFIDENCE_THRESHOLD or margin < MARGIN_THRESHOLD:
-            return jsonify(error="Unclear image: I can't identify the driver activity confidently. Try a clearer photo."), 422
-        key = f"c{best}"
-        if key in _threshold_settings.get("disabled_classes", []):
-            reason = _threshold_settings.get("disabled_class_message", "The activity is not reliable enough to classify.")
-            return jsonify(error=f"Can't proceed with this image. {reason}"), 422
-        class_threshold = CLASS_CONFIDENCE_THRESHOLDS.get(best, 0.0)
-        if not safe_passenger_recovery and confidence < class_threshold:
-            return jsonify(error="Unclear image: the driving activity is too uncertain to label. Try a clearer photo."), 422
-        return jsonify(prediction=CLASSES[key], class_id=key, confidence=confidence,
+        distance = nearest_distance(_reference_embeddings, embedding)
+        decision = decide(probs, distance, GATES)
+        if not decision.accepted:
+            return jsonify(error=message_for(decision, GATES)), 422
+        key = f"c{decision.best}"
+        payload = dict(prediction=CLASSES[key], class_id=key, confidence=decision.confidence,
                        probabilities=[{"class_id": f"c{i}", "activity": CLASSES[f"c{i}"], "probability": float(probs[i])} for i in range(10)])
+        if crop is not None:
+            payload["person_crop"] = {"person_found": crop.detected, "box": list(crop.box_px)}
+        return jsonify(payload)
     except ValueError as e:
         return jsonify(error=str(e)), 400
     except RequestEntityTooLarge:
