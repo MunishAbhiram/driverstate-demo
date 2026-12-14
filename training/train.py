@@ -45,7 +45,7 @@ import keras  # noqa: E402
 import tensorflow as tf  # noqa: E402
 
 import calibration as cal  # noqa: E402
-from augment import build_dataset  # noqa: E402
+from augment import PRESETS, GPUAugment, build_dataset  # noqa: E402
 from gating import nearest_distance  # noqa: E402
 from person_crop import CropConfig, PersonDetector, _make_interpreter, crop_person, pick_person, to_model_input  # noqa: E402
 
@@ -82,6 +82,7 @@ def parse_args():
     p.add_argument("--lr_finetune", type=float, default=2e-4)
     p.add_argument("--label_smoothing", type=float, default=0.1)
     # person cropping
+    p.add_argument("--no_gpu_aug", dest="gpu_aug", action="store_false", help="run the per-batch augmentation in tf.data on the CPU (slow on small machines)")
     p.add_argument("--detector_path", default=str(ROOT / "models/person_detector.tflite"))
     p.add_argument("--detector_url", default=DETECTOR_URL)
     p.add_argument("--person_class_id", type=int, default=None, help="default: auto-detect from State Farm images")
@@ -262,8 +263,11 @@ def build_effb0(size, weights):
     return keras.Model(inp, [probs, emb], name="driverstate_effb0"), backbone
 
 
-def compile_for(full, lr, label_smoothing):
-    model = keras.Model(full.input, full.outputs[0])  # train on probs only; shares all layers/weights
+def compile_for(full, lr, label_smoothing, aug_preset=None):
+    # train on probs only; shares all layers/weights with `full`. The batch augmentation (if any) is the first
+    # layer, so it runs on the GPU in training and is skipped by predict()/evaluate().
+    x = GPUAugment(aug_preset, name="gpu_augment")(full.input) if aug_preset is not None else full.input
+    model = keras.Model(full.input, full(x)[0])
     model.compile(
         optimizer=keras.optimizers.AdamW(learning_rate=lr, weight_decay=1e-4),
         loss=keras.losses.CategoricalCrossentropy(label_smoothing=label_smoothing),
@@ -275,13 +279,14 @@ def compile_for(full, lr, label_smoothing):
 def fit_model(kind, args, size, train_ds, val_ds, steps):
     keras.backend.clear_session()
     full, backbone = build_effb0(size, args.weights) if kind == "effb0" else build_cnn(size)
+    gpu_preset = PRESETS[args.aug] if args.gpu_aug else None
     history = {}
     early = lambda p: keras.callbacks.EarlyStopping(monitor="val_loss", patience=p, restore_best_weights=True)
     if kind == "effb0":
         pretrained = args.weights == "imagenet"
         if pretrained:
             backbone.trainable = False
-            stage1 = compile_for(full, args.lr_head, args.label_smoothing)
+            stage1 = compile_for(full, args.lr_head, args.label_smoothing, gpu_preset)
             log(f"stage 1: head only ({sum(int(np.prod(w.shape)) for w in stage1.trainable_weights):,} trainable params)")
             history["head"] = stage1.fit(train_ds, validation_data=val_ds, epochs=args.epochs_head, verbose=2).history
         else:
@@ -294,12 +299,12 @@ def fit_model(kind, args, size, train_ds, val_ds, steps):
                 else:
                     layer.momentum = 0.9  # tiny test datasets have too few steps for the default 0.99 averages to settle
         schedule = keras.optimizers.schedules.CosineDecay(args.lr_finetune, decay_steps=max(1, args.epochs_finetune * steps), alpha=0.02)
-        stage2 = compile_for(full, schedule, args.label_smoothing)
+        stage2 = compile_for(full, schedule, args.label_smoothing, gpu_preset)
         log(f"stage 2: fine-tune ({sum(int(np.prod(w.shape)) for w in stage2.trainable_weights):,} trainable params{', BN frozen' if pretrained else ''})")
         history["finetune"] = stage2.fit(train_ds, validation_data=val_ds, epochs=args.epochs_finetune, callbacks=[early(4)], verbose=2).history
         model = stage2
     else:
-        model = compile_for(full, 1e-3, args.label_smoothing)
+        model = compile_for(full, 1e-3, args.label_smoothing, gpu_preset)
         cbs = [early(6), keras.callbacks.ReduceLROnPlateau(factor=0.5, patience=3, min_lr=1e-5)]
         history["cnn"] = model.fit(train_ds, validation_data=val_ds, epochs=args.epochs_cnn, callbacks=cbs, verbose=2).history
     return full, model, history
@@ -431,7 +436,7 @@ def run_kind(kind, args, splits, crop_cfg, detector, detector_path, box_cache, e
     def ds(items, train):
         return build_dataset([it["path"] for it in items], [it["label"] for it in items], boxes_array(items, box_cache),
                              size=size, batch=args.batch_size, train=train, aug=args.aug if train else "none",
-                             eval_margin=crop_cfg.margin, seed=args.seed)
+                             eval_margin=crop_cfg.margin, seed=args.seed, gpu_aug=args.gpu_aug)
 
     tr, va, te = splits["train"], splits["val"], splits["test"]
     full, model, history = fit_model(kind, args, size, ds(tr, True), ds(va, False), len(tr) // args.batch_size)
