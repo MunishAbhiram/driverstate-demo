@@ -4,10 +4,10 @@ Branch: `real-photo-robustness`
 
 ## Read this first: what is and isn't verified
 
-- **The new models are not trained yet.** Training needs the State Farm dataset and a GPU, neither of which I had. I did not invent any accuracy numbers. The script below produces them.
+- **Trained, but not yet robust to outside photos.** The EfficientNet-B0 model was trained on State Farm (92.2% test accuracy on 5 unseen drivers). A first check on photos from Google Images and Wikimedia found it does **not** generalise yet (about 25% group-level accuracy, 20% of non-driver images wrongly accepted). See the last two sections for the numbers and the remaining fix (real training photos).
 - **What I did verify** (27 tests plus end-to-end runs on a synthetic dataset): the driver-wise split, the augmentation (it never mirrors an image), the person crop, the calibration maths, the TFLite export (matches Keras to 0.0006), and that the Flask app loads and serves a bundle the script produced. I also checked that the original MobileNetV2 models still serve exactly as before.
 - **What I could not verify:** the pretrained weights and the person-detector model live on `storage.googleapis.com`, which my workspace blocks. The script downloads both on Colab. I built guard rails for the detector (see "Person cropping") because I couldn't test it against the real model file.
-- **Nothing existing was deleted or overwritten.** The app keeps using the old MobileNetV2 ensemble until a `models/effb0/` folder exists.
+- **Nothing existing was deleted or overwritten.** The app keeps using the old MobileNetV2 ensemble until a `models/effb0/` folder exists, and the trained bundle is deliberately not committed.
 
 ## Why real photos were failing (from reading the repo)
 
@@ -116,7 +116,23 @@ One full run of `--model effb0 --epochs_head 3 --epochs_finetune 8` on a Kaggle 
 
 - Person detection found the driver in 99.3% / 98.4% / 98.9% of train / val / test images (person class auto-detected as id 0).
 - TFLite vs Keras max probability difference: 0.0023.
-- The thresholds were calibrated on State Farm validation only. **Nothing has been measured on real photos or non-driver images yet**, so the "real hold-out" and "non-driver accepted" columns of `comparison.md` are empty. Supply `--real_dir` and `--negatives_dir` and re-run before trusting the gates on real photos.
+- The thresholds were calibrated on State Farm validation only, so the "real hold-out" and "non-driver accepted" columns of `comparison.md` are empty. A first measurement on outside photos is in the next section.
 - The custom-CNN baseline was not trained to completion, so there is no CNN comparison number.
 - No trained bundle is committed, so the app still serves the legacy ensemble until a bundle is placed in `models/effb0/`.
 - Speed: the per-batch augmentation now runs on the GPU inside the model (`GPUAugment`, switch off with `--no_gpu_aug`). On Kaggle's 2 CPU cores this took an epoch from about 26 minutes to about 1 minute (head stage) / 2 minutes (fine-tune) with the same early accuracy.
+
+
+## First measurement on photos from outside State Farm (negative result)
+
+The trained EfficientNet-B0 bundle was run through the app's own pipeline (person crop, then the TFLite model, then the gates) on 140 driver-style thumbnails from Google Images (about 14 per search query) and 69 non-driver images (41 Wikimedia Commons photos of landscapes, animals and food, plus 28 empty-car-interior thumbnails from Google Images). A variant that centres a 4:3 crop on the person was also tried; it made no real difference (31 vs 30 accepted).
+
+| on 140 outside driver photos | result |
+|---|---|
+| top-1 correct at activity-group level (phone = c1 to c4 merged) | 35 / 140 (25%) |
+| accepted by the current gates | 31 / 140 (22%) |
+| correct, of those accepted | 8 / 31 (26%) |
+| non-driver images wrongly accepted | 14 / 69 (20%) |
+
+**Conclusion: the model does not yet generalise to outside photos.** Its 92% test accuracy is on unseen *State Farm* drivers, which share one camera, one car interior and one set of backgrounds. Changing thresholds cannot fix this, because the problem is the predictions themselves and not only the gates. The remaining fix is training data: real photos of the ten activities (even a few hundred) added to training through `--real_dir`, plus non-driver images through `--negatives_dir`, then re-calibrating.
+
+Caveats on this measurement: labels come from the search query, not from a person checking each image, so some are wrong (cartoons, photos taken from outside the car); left- and right-hand classes are merged; the thumbnails are small (about 230 x 170 px); n is small. Treat the numbers as indicative, not as a benchmark. The measurement script is not committed.
