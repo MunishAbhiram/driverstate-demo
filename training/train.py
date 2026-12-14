@@ -49,7 +49,9 @@ from augment import build_dataset  # noqa: E402
 from gating import nearest_distance  # noqa: E402
 from person_crop import CropConfig, PersonDetector, _make_interpreter, crop_person, pick_person, to_model_input  # noqa: E402
 
-DETECTOR_URL = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float32/1/efficientdet_lite0.tflite"
+# Classic COCO SSD-MobileNet (post-processed outputs: boxes, classes, scores, count). The MediaPipe
+# EfficientDet/SSD files output raw anchors and do NOT work with person_crop.py.
+DETECTOR_URL = "https://storage.googleapis.com/download.tensorflow.org/models/tflite/coco_ssd_mobilenet_v1_1.0_quant_2018_06_29.zip"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 NUM_CLASSES = 10
 CLASS_NAMES = json.loads((ROOT / "models/class_names.json").read_text(encoding="utf-8"))
@@ -156,7 +158,16 @@ def ensure_detector(path: Path, url: str) -> Path:
     log("downloading person detector from", url)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        urllib.request.urlretrieve(url, path)
+        if url.lower().endswith(".zip"):  # the default model ships as a zip containing detect.tflite
+            import tempfile, zipfile
+            with tempfile.TemporaryDirectory() as tmp:
+                zpath = Path(tmp) / "detector.zip"
+                urllib.request.urlretrieve(url, zpath)
+                with zipfile.ZipFile(zpath) as z:
+                    member = next(n for n in z.namelist() if n.endswith(".tflite"))
+                    path.write_bytes(z.read(member))
+        else:
+            urllib.request.urlretrieve(url, path)
     except Exception as e:  # network/URL problems are common enough to deserve a clear message
         raise SystemExit(f"Could not download the person detector ({e}). Pass --detector_path to an existing "
                          "SSD-style TFLite detector, or run with --no_crop.")
