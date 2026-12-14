@@ -42,7 +42,7 @@ Branch: `real-photo-robustness`
 
 ### 4. Person cropping
 `person_crop.py` (shared by training, calibration and the app, so there is no crop skew).
-- A TFLite SSD-style detector (default: MediaPipe EfficientDet-Lite0, downloaded by the script) finds people. The largest confident person is kept, grown by 20% per side, with the aspect ratio clamped to 3:4 to 4:3, then resized to the model input.
+- A TFLite SSD-style detector (default: the COCO SSD-MobileNet v1 model from download.tensorflow.org, downloaded by the script; the MediaPipe EfficientDet/SSD files output raw anchors and are not supported) finds people. The largest confident person is kept, grown by 20% per side, with the aspect ratio clamped to 3:4 to 4:3, then resized to the model input.
 - No person found: the full frame is used. Training does exactly the same, so the model has seen that case.
 - Detection runs once over the dataset and is cached in `person_boxes.json`. Training then jitters the box randomly.
 - Guard rails, since I couldn't test the real detector file: the person class id is auto-detected from State Farm images (override with `--person_class_id`), output tensors are matched by shape not position, and the run **aborts** if a person is found in under 50% of images. `person_detection_report.json` shows the rate per class; check `c7` (reaching behind) and `c9` (passenger).
@@ -96,9 +96,15 @@ Leave out `--real_dir/--negatives_dir` for a first run. Useful variants: `--mode
 
 ## Other caveats
 - Render's free tier has 0.1 CPU. The detector plus EfficientNet-B0 will be slower per request than the old ensemble. I haven't benchmarked it.
-- The detector (EfficientDet-Lite0) is Apache-2.0 as far as I know; confirm the licence on the model page before shipping it in a public repo.
+- The detector (COCO SSD-MobileNet v1, from the TensorFlow model zoo) is Apache-2.0 as far as I know; confirm the licence before shipping it in a public repo.
 - `README.md` still describes the old MobileNetV2 pipeline, which is the default until a bundle is installed. Update its numbers after you have real results.
 
 ## Files
 New: `person_crop.py`, `gating.py`, `training/{train,augment,calibration}.py`, `training/requirements-train.txt`, `tests/`, `.gitignore`, this file. Changed: `app.py` (config, crop step, gating call), `README.md` (pointer).
 Tests: `pip install pytest` then `pytest tests` (the TensorFlow tests skip themselves if TensorFlow isn't installed).
+
+## Status of the run on real State Farm data
+
+- Verified on the real dataset (Kaggle, T4 x2): the driver-wise split (15 / 6 / 5 drivers, no overlap), person detection (person class auto-detected as id 0, driver found in 99.0% of the 22,424 images, weakest class c9 at 97%), and the ImageNet EfficientNet-B0 weights downloading and starting training. After two epochs of the frozen-head stage the validation accuracy on unseen drivers was about 52% (still training, not a final result).
+- **Not finished:** a full training run, calibrated thresholds, and a trained bundle. No trained model is committed, so the app still serves the legacy ensemble until a bundle is placed in `models/effb0/`.
+- Speed: on Kaggle's 2 CPU cores one epoch took about 26 minutes because decoding and augmentation run on the CPU while the GPU sits mostly idle. Colab or a machine with more CPU cores will be faster; `--epochs_head 3 --epochs_finetune 8` is a shorter schedule.
