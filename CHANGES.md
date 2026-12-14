@@ -105,6 +105,18 @@ Tests: `pip install pytest` then `pytest tests` (the TensorFlow tests skip thems
 
 ## Status of the run on real State Farm data
 
-- Verified on the real dataset (Kaggle, T4 x2): the driver-wise split (15 / 6 / 5 drivers, no overlap), person detection (person class auto-detected as id 0, driver found in 99.0% of the 22,424 images, weakest class c9 at 97%), and the ImageNet EfficientNet-B0 weights downloading and starting training. After two epochs of the frozen-head stage the validation accuracy on unseen drivers was about 52% (still training, not a final result).
-- **Not finished:** a full training run, calibrated thresholds, and a trained bundle. No trained model is committed, so the app still serves the legacy ensemble until a bundle is placed in `models/effb0/`.
-- Speed: on Kaggle's 2 CPU cores one epoch took about 26 minutes because decoding and augmentation run on the CPU while the GPU sits mostly idle. Colab or a machine with more CPU cores will be faster; `--epochs_head 3 --epochs_finetune 8` is a shorter schedule.
+One full run of `--model effb0 --epochs_head 3 --epochs_finetune 8` on a Kaggle T4 (15 / 6 / 5 drivers for train / val / test, no overlap). Everything below is scored through the exported TFLite model and the app's own preprocessing:
+
+| | val | test (5 unseen drivers) |
+|---|---|---|
+| accuracy | 88.2% | 92.2% |
+| macro-F1 | - | 92.2% |
+| accepted by the rejection gates | 81.1% | 86.8% |
+| accuracy when accepted | 96.5% | 95.8% |
+
+- Person detection found the driver in 99.3% / 98.4% / 98.9% of train / val / test images (person class auto-detected as id 0).
+- TFLite vs Keras max probability difference: 0.0023.
+- The thresholds were calibrated on State Farm validation only. **Nothing has been measured on real photos or non-driver images yet**, so the "real hold-out" and "non-driver accepted" columns of `comparison.md` are empty. Supply `--real_dir` and `--negatives_dir` and re-run before trusting the gates on real photos.
+- The custom-CNN baseline was not trained to completion, so there is no CNN comparison number.
+- No trained bundle is committed, so the app still serves the legacy ensemble until a bundle is placed in `models/effb0/`.
+- Speed: the per-batch augmentation now runs on the GPU inside the model (`GPUAugment`, switch off with `--no_gpu_aug`). On Kaggle's 2 CPU cores this took an epoch from about 26 minutes to about 1 minute (head stage) / 2 minutes (fine-tune) with the same early accuracy.
