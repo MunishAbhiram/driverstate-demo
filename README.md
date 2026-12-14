@@ -2,6 +2,8 @@
 
 DriverState is an academic 10-class image classification prototype for State Farm's distracted driver dataset. Its current classifier blends two fine-tuned MobileNetV2 models. It is not a certified driver-monitoring or safety system.
 
+> **Real-photo robustness branch.** [CHANGES.md](CHANGES.md) describes a retraining pipeline (`training/train.py`: driver-wise split, strong augmentation without flips, pretrained EfficientNet-B0 with the custom CNN as baseline, person cropping, recalibrated rejection thresholds). The sections below describe the original MobileNetV2 ensemble, which stays the default until a `models/effb0/` bundle is installed.
+
 ## Current status
 
 The app blends ImageNet-pretrained MobileNetV2 models at 160px and 224px, then applies nearest-reference and confidence gates. Held-out performance is limited, so this remains a research prototype, not a reliable or certified safety system. Some genuine driver photos will be rejected. Unrelated-photo false acceptance is not measured because no invalid-image dataset was provided.
