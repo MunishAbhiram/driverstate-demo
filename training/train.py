@@ -272,6 +272,7 @@ def compile_for(full, lr, label_smoothing, aug_preset=None):
         optimizer=keras.optimizers.AdamW(learning_rate=lr, weight_decay=1e-4),
         loss=keras.losses.CategoricalCrossentropy(label_smoothing=label_smoothing),
         metrics=["accuracy"],
+        jit_compile=False,  # the batch augmentation uses ops XLA cannot compile
     )
     return model
 
