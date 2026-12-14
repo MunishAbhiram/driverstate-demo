@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import keras
 import tensorflow as tf
 
 AUTOTUNE = tf.data.AUTOTUNE
@@ -191,7 +192,7 @@ def augment_batch(x, p):
     return tf.clip_by_value(x, 0.0, 255.0)
 
 
-def build_dataset(paths, labels, boxes_norm, *, size, batch, train, aug, eval_margin, seed=0):
+def build_dataset(paths, labels, boxes_norm, *, size, batch, train, aug, eval_margin, seed=0, gpu_aug=False):
     """paths: list[str]; labels: int array; boxes_norm: float32 [N,4] (x0,y0,x1,y1; [0,0,1,1] = full frame)."""
     preset = PRESETS[aug]
     ds = tf.data.Dataset.from_tensor_slices(
@@ -205,6 +206,24 @@ def build_dataset(paths, labels, boxes_norm, *, size, batch, train, aug, eval_ma
 
     ds = ds.map(_load, num_parallel_calls=AUTOTUNE, deterministic=not train)
     ds = ds.batch(batch, drop_remainder=train)
-    if train and preset is not None:
+    if train and preset is not None and not gpu_aug:  # with gpu_aug the batch stage runs inside the model (GPUAugment)
         ds = ds.map(lambda x, y: (augment_batch(x, preset), y), num_parallel_calls=AUTOTUNE)
     return ds.prefetch(AUTOTUNE)
+
+
+class GPUAugment(keras.layers.Layer):
+    """Runs the per-batch augmentation inside the model so it executes on the GPU (identity at inference).
+
+    tf.data map functions run on the CPU; on a 2-core machine the blurs/warps alone took ~25 min/epoch."""
+
+    def __init__(self, preset, **kw):
+        super().__init__(**kw)
+        self.preset = preset
+
+    def call(self, x, training=None):
+        if training:
+            return augment_batch(tf.cast(x, tf.float32), self.preset)
+        return x
+
+    def compute_output_shape(self, input_shape):
+        return input_shape
