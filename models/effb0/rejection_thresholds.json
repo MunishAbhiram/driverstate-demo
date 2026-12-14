@@ -1,0 +1,135 @@
+{
+  "confidence_threshold": 0.5,
+  "margin_threshold": 0.2,
+  "embedding_distance_threshold": 0.18,
+  "class_confidence_thresholds": {
+    "0": 0.5,
+    "1": 0.5,
+    "2": 0.5,
+    "3": 0.5,
+    "4": 0.5,
+    "5": 0.5,
+    "6": 0.5,
+    "7": 0.5,
+    "8": 0.7,
+    "9": 0.5
+  },
+  "disabled_classes": [],
+  "legacy_heuristics": false,
+  "ensemble_weight_160": 0.0,
+  "person_crop": {
+    "enabled": true,
+    "detector_model": "person_detector.tflite",
+    "person_class_id": 0,
+    "min_score": 0.3,
+    "min_area_frac": 0.04,
+    "margin": 0.2,
+    "input_mean": 127.5,
+    "input_std": 127.5,
+    "output_indices": null
+  },
+  "training": {
+    "model": "efficientnet_b0",
+    "img_size": 224,
+    "aug": "strong",
+    "horizontal_flip": false,
+    "split": "driver-wise",
+    "seed": 42,
+    "weights": "imagenet"
+  },
+  "calibration": {
+    "target_precision": 0.9,
+    "min_support": 25,
+    "max_false_accept_rate_on_negatives": 0.05,
+    "ood": {
+      "candidates": {
+        "statefarm_val_quantile": 0.3061841773986821
+      },
+      "chosen": "statefarm_val_quantile"
+    },
+    "per_class": {
+      "c0": {
+        "threshold": 0.65,
+        "reliable": true,
+        "predicted": 562,
+        "kept": 384,
+        "precision_kept": 0.9088541666666666
+      },
+      "c1": {
+        "threshold": 0.3,
+        "reliable": true,
+        "predicted": 447,
+        "kept": 447,
+        "precision_kept": 0.930648769574944
+      },
+      "c2": {
+        "threshold": 0.3,
+        "reliable": true,
+        "predicted": 420,
+        "kept": 419,
+        "precision_kept": 0.9904534606205251
+      },
+      "c3": {
+        "threshold": 0.3,
+        "reliable": true,
+        "predicted": 452,
+        "kept": 450,
+        "precision_kept": 0.98
+      },
+      "c4": {
+        "threshold": 0.3,
+        "reliable": true,
+        "predicted": 406,
+        "kept": 404,
+        "precision_kept": 0.9925742574257426
+      },
+      "c5": {
+        "threshold": 0.3,
+        "reliable": true,
+        "predicted": 413,
+        "kept": 407,
+        "precision_kept": 0.995085995085995
+      },
+      "c6": {
+        "threshold": 0.3,
+        "reliable": true,
+        "predicted": 394,
+        "kept": 394,
+        "precision_kept": 0.9644670050761421
+      },
+      "c7": {
+        "threshold": 0.3,
+        "reliable": true,
+        "predicted": 412,
+        "kept": 411,
+        "precision_kept": 0.9416058394160584
+      },
+      "c8": {
+        "threshold": 0.85,
+        "reliable": true,
+        "predicted": 638,
+        "kept": 288,
+        "precision_kept": 0.9027777777777778
+      },
+      "c9": {
+        "threshold": 0.52,
+        "reliable": true,
+        "predicted": 281,
+        "kept": 141,
+        "precision_kept": 0.900709219858156
+      }
+    },
+    "low_reliability_classes": [],
+    "calibration_sets": {
+      "statefarm_val": 4470,
+      "real_photos": 0,
+      "negatives": 0
+    },
+    "calibration_source": "statefarm_val_only"
+  },
+  "heldout_test_accuracy": 0.9220808216119669,
+  "heldout_test_macro_f1": 0.9220611997170606,
+  "heldout_test_acceptance_rate": 0.8684974324626032,
+  "heldout_test_accepted_accuracy_after_abstention": 0.9580976863753213,
+  "invalid_image_false_acceptance": "not measured: no --negatives_dir supplied"
+}
