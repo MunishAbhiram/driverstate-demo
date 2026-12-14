@@ -20,7 +20,32 @@ ROOT = Path(__file__).resolve().parent
 #                      training/train.py. Used automatically when present.
 #   * models/*.tflite - the original MobileNetV2 ensemble. Used when no bundle exists,
 #                      or when DRIVERSTATE_MODEL is set explicitly.
-BUNDLE_DIR = Path(os.getenv("DRIVERSTATE_BUNDLE", ROOT / "models/effb0"))
+def _resolve_bundle(src: Path) -> Path:
+    """Join *.partNN files into a temp folder.
+
+    GitHub's browser upload caps file size, so large bundle files are committed as
+    ordered parts (driverstate_effb0.tflite.part00, .part01, ...). Whole files are copied as-is.
+    """
+    if not src.is_dir() or not list(src.glob("*.part[0-9]*")):
+        return src
+    import shutil
+    import tempfile
+    dst = Path(tempfile.gettempdir()) / "driverstate_bundle"
+    dst.mkdir(exist_ok=True)
+    names = {p.name.rsplit(".part", 1)[0] for p in src.glob("*.part[0-9]*")}
+    for f in src.iterdir():
+        if f.is_file() and ".part" not in f.name:
+            shutil.copy2(f, dst / f.name)
+    for name in names:
+        parts = sorted(src.glob(name + ".part[0-9]*"), key=lambda p: int(p.name.rsplit(".part", 1)[1]))
+        tmp = dst / f"{name}.{os.getpid()}.tmp"
+        with open(tmp, "wb") as out:
+            for p in parts:
+                out.write(p.read_bytes())
+        os.replace(tmp, dst / name)
+    return dst
+
+BUNDLE_DIR = _resolve_bundle(Path(os.getenv("DRIVERSTATE_BUNDLE", ROOT / "models/effb0")))
 USING_BUNDLE = (
     "DRIVERSTATE_MODEL" not in os.environ
     and (BUNDLE_DIR / "driverstate_effb0.tflite").is_file()
