@@ -4,10 +4,10 @@ Branch: `real-photo-robustness`
 
 ## Read this first: what is and isn't verified
 
-- **Trained, but not yet robust to outside photos.** The EfficientNet-B0 model was trained on State Farm (92.2% test accuracy on 5 unseen drivers). A first check on photos from Google Images and Wikimedia found it does **not** generalise yet (about 25% group-level accuracy, 20% of non-driver images wrongly accepted). See the last two sections for the numbers and the remaining fix (real training photos).
+- **Trained, and now partly robust to outside photos.** The EfficientNet-B0 model was trained on State Farm (92.2% test accuracy on 5 unseen drivers), then fine-tuned on about 410 real Google Images thumbnails (plus 20 State Farm photos so it did not forget). On 40 Google photos it never saw, group-level top-1 went from 10% to about 62%; of those the gates accept, 17 of 24 are correct, and 2 of 55 non-driver images are wrongly accepted. It is still far from reliable: some real photos are rejected as unclear. See the last section.
 - **What I did verify** (27 tests plus end-to-end runs on a synthetic dataset): the driver-wise split, the augmentation (it never mirrors an image), the person crop, the calibration maths, the TFLite export (matches Keras to 0.0006), and that the Flask app loads and serves a bundle the script produced. I also checked that the original MobileNetV2 models still serve exactly as before.
 - **What I could not verify:** the pretrained weights and the person-detector model live on `storage.googleapis.com`, which my workspace blocks. The script downloads both on Colab. I built guard rails for the detector (see "Person cropping") because I couldn't test it against the real model file.
-- **Nothing existing was deleted or overwritten.** The app keeps using the old MobileNetV2 ensemble until a `models/effb0/` folder exists, and the trained bundle is deliberately not committed.
+- **Nothing existing was deleted.** The bundle is committed in `models/effb0/` as split parts (the app joins them at start-up); without that folder the app falls back to the old MobileNetV2 ensemble.
 
 ## Why real photos were failing (from reading the repo)
 
@@ -118,7 +118,6 @@ One full run of `--model effb0 --epochs_head 3 --epochs_finetune 8` on a Kaggle 
 - TFLite vs Keras max probability difference: 0.0023.
 - The thresholds were calibrated on State Farm validation only, so the "real hold-out" and "non-driver accepted" columns of `comparison.md` are empty. A first measurement on outside photos is in the next section.
 - The custom-CNN baseline was not trained to completion, so there is no CNN comparison number.
-- No trained bundle is committed, so the app still serves the legacy ensemble until a bundle is placed in `models/effb0/`.
 - Speed: the per-batch augmentation now runs on the GPU inside the model (`GPUAugment`, switch off with `--no_gpu_aug`). On Kaggle's 2 CPU cores this took an epoch from about 26 minutes to about 1 minute (head stage) / 2 minutes (fine-tune) with the same early accuracy.
 
 
@@ -136,3 +135,19 @@ The trained EfficientNet-B0 bundle was run through the app's own pipeline (perso
 **Conclusion: the model does not yet generalise to outside photos.** Its 92% test accuracy is on unseen *State Farm* drivers, which share one camera, one car interior and one set of backgrounds. Changing thresholds cannot fix this, because the problem is the predictions themselves and not only the gates. The remaining fix is training data: real photos of the ten activities (even a few hundred) added to training through `--real_dir`, plus non-driver images through `--negatives_dir`, then re-calibrating.
 
 Caveats on this measurement: labels come from the search query, not from a person checking each image, so some are wrong (cartoons, photos taken from outside the car); left- and right-hand classes are merged; the thumbnails are small (about 230 x 170 px); n is small. Treat the numbers as indicative, not as a benchmark. The measurement script is not committed.
+
+
+## Fine-tuning on real photos (the bundle now in `models/effb0/`)
+
+What was done: starting from the State Farm weights, the backbone was fine-tuned (BatchNorm frozen, AdamW, learning rate 3e-5, 30 epochs, the strong no-flip augmentation) on about 410 Google Images thumbnails plus 20 State Farm photos repeated 3 times. Google photos only carry a group label (the four phone classes are one group), so the loss is `-log(sum of probability over the allowed classes)`. Reference embeddings and thresholds were rebuilt from the training photos (embedding distance 0.18, confidence 0.5, margin 0.2, hair and makeup 0.7).
+
+Held out, never trained on: 40 Google photos (4 per query, different ranks from the training ones) and 10 State Farm photos. Measured through the app's own `/api/analyse` route:
+
+| | before | after |
+|---|---|---|
+| 40 held-out Google photos, group-level top-1 (no gates) | 10% | 62.5% |
+| of those, accepted by the gates / correct | not measured | 24 / 17 |
+| 55 non-driver images wrongly accepted | 14 of 69 earlier | 2 / 55 |
+| 10 held-out State Farm photos, accepted / correct | 9 correct | 9 / 8 |
+
+Caveats: the labels come from the search query and are noisy; the test set is small (40), so a single photo moves the number by 2.5 points; the thresholds were tuned on the same small set, so the accept/reject numbers are optimistic; the two sets are small thumbnails, not full-size photos. A full-size stock photo of a woman on the phone is still rejected as unclear, so the claim is "better on some outside photos", not "works on any photo". "Reaching behind" received no Google training photos (the search results were not usable), so it still relies on State Farm only. The next fix is more, and human-checked, real photos.
